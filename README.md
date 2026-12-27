@@ -23,7 +23,7 @@ A low-latency limit order matching engine built in plain Java (java.util.* and j
 ##### 77,818 Trades actually executed (Completely filled by a counter party)
 ##### 50% of orders - E2E Latency: ~1.02 ms
 ##### 95% of orders - E2E Latency: ~5.79 ms
-##### 99% of orders - E2E Latency: ~7.49
+##### 99% of orders - E2E Latency: ~7.49 ms
 
 *Note: End-to-end latency includes full async queue wait time and matching execution for 100,000 orders split between 4 worker shards.*
 
