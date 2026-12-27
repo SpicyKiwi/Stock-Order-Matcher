@@ -1,3 +1,5 @@
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.List;
 
 public class OrderBookTest {
@@ -8,8 +10,9 @@ public class OrderBookTest {
         testLazyCancellationPreventsMatch();
         testCancelNonExistentOrFilledOrderReturnsFalse();
         testConcurrentMatchingEngineEndToEnd();
+        testWalCrashRecovery();
 
-        System.out.println("ALL 5 ORDER BOOK TESTS PASSED!");
+        System.out.println("ALL 6 ORDER BOOK TESTS PASSED!");
     }
 
     private static void testExactMatchAndPricePriority() {
@@ -81,6 +84,37 @@ public class OrderBookTest {
             assertEquals(0, trades.size(), "No trades should execute against canceled order");
         } finally {
             engine.shutdown();
+        }
+    }
+
+    private static void testWalCrashRecovery() throws Exception {
+        Path tempWal = Files.createTempFile("order-matcher-wal", ".log");
+        try {
+            // 1. Run primary engine with WAL enabled
+            try (WriteAheadLog wal = new WriteAheadLog(tempWal)) {
+                MatchingEngine primary = new MatchingEngine(2, wal);
+                primary.submitOrder(new Order(101L, "AAPL", Order.Side.SELL, 15000L, 30)).join();
+                primary.submitOrder(new Order(102L, "AAPL", Order.Side.SELL, 15100L, 40)).join();
+                primary.cancelOrder("AAPL", 101L).join(); // Order 101 canceled; Order 102 remains active
+                primary.shutdown();
+            }
+
+            // 2. Simulate crash -> spin up brand-new engine and replay WAL (no WAL attached during replay)
+            MatchingEngine recovered = new MatchingEngine(2);
+            try {
+                WriteAheadLog.replay(tempWal, recovered);
+
+                // 3. Submit incoming BUY @ $152 -> must skip canceled #101 and match #102 @ $151
+                List<Trade> trades = recovered.submitOrder(new Order(103L, "AAPL", Order.Side.BUY, 15200L, 25)).join();
+                assertEquals(1, trades.size(), "Recovered book should match active order #102");
+                assertEquals(102L, trades.get(0).sellOrderId(), "Canceled order #101 must remain canceled after replay");
+                assertEquals(15100L, trades.get(0).executionPriceTicks(), "Should execute at #102's price");
+                assertEquals(25L, trades.get(0).quantity(), "Should fill 25 shares");
+            } finally {
+                recovered.shutdown();
+            }
+        } finally {
+            Files.deleteIfExists(tempWal);
         }
     }
 
